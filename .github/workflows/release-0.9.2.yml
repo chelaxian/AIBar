@@ -45,7 +45,7 @@ jobs:
           '@ | Set-Content -Encoding ascii aibar-version-info.txt
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name AIBar --version-file aibar-version-info.txt --icon assets/aibar.ico --add-data "aibar/resources;aibar/resources" run_aibar.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import pathlib, struct; d=pathlib.Path('dist/AIBar.exe').read_bytes(); p=struct.unpack_from('<I', d, 60)[0]; assert d[:2]==b'MZ' and d[p:p+6]==b'PE\\0\\0d\\x86'"
+          python -c "import pathlib, struct; d=pathlib.Path('dist/AIBar.exe').read_bytes(); p=struct.unpack_from('<I', d, 60)[0]; assert d[:2]==b'MZ' and struct.unpack_from('<IH', d, p)==(0x4550,0x8664)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Item dist/AIBar.exe).VersionInfo.ProductVersion
           if ($version -ne '0.9.2') { throw "Unexpected executable version: $version" }
