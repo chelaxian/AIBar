@@ -19,6 +19,7 @@ from .base import ProviderSnapshot, RateWindow
 PROVIDERS = {
     "Claude": claude.fetch,
     "Codex": codex.fetch,
+    "Codex 2": codex.fetch_second,
     "Codex Пул": codex_pool.fetch,
     "Cursor": cursor.fetch,
     "Z.ai": zai.fetch,
@@ -35,6 +36,7 @@ PROVIDERS = {
 PROVIDER_HINTS = {
     "Claude": "OpenCodex или вход Claude Code / Desktop",
     "Codex": "вход Codex или OpenCodex",
+    "Codex 2": "отдельный профиль на вкладке «Codex»",
     "Codex Пул": "дополнительные аккаунты OpenCodex",
     "Cursor": "сессия приложения Cursor",
     "Z.ai": "ключ coding-плана или OpenCodex",

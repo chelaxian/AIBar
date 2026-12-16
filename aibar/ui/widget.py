@@ -1,11 +1,4 @@
-"""Always-on-top desktop widget: a row or column of per-provider radial gauges.
-
-Виджет таскается за середину и меняет размер за любую сторону и любой угол
-рамки. Ориентация подстраивается под край экрана: у левого и правого края это
-колонка колец, у верхнего и нижнего — ряд. Наведение показывает панель с полной
-разбивкой по провайдерам, а прижатый к краю виджет умеет сворачиваться туда за
-ненадобностью — см. edge_collapse.
-"""
+"""Плавающий виджет с кольцами, панелью наведения и сворачиванием у края."""
 
 import time
 
@@ -15,9 +8,11 @@ from PySide6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout, QWidget
 
 from .. import __version__
 from ..providers.base import ProviderSnapshot
+from ..vps import VpsStatus
 from .badges import UpdateBadge, VpnBadge
 from .edge_collapse import EdgeCollapse, docked_edge, flush_pos
 from .hover_panel import WIDGET_FLAGS, HoverPanel
+from .renewals import ordered_by_renewal
 from .tiles import GaugeTile, soonest_countdown
 from .topmost import TopmostKeeper
 
@@ -27,14 +22,7 @@ RESIZE_MARGIN = 8
 # больше — зря съедает ширину, из-за которой подписи пропадают раньше времени.
 FRAME_MARGIN = RESIZE_MARGIN
 
-__all__ = [
-    "DesktopWidget",
-    "GaugeTile",
-    "HoverPanel",
-    "UpdateBadge",
-    "VpnBadge",
-    "soonest_countdown",
-]
+__all__ = ["DesktopWidget", "GaugeTile", "HoverPanel", "UpdateBadge", "VpnBadge", "soonest_countdown"]
 
 
 class DesktopWidget(QWidget):
@@ -67,7 +55,9 @@ class DesktopWidget(QWidget):
         self._tiles: dict[str, GaugeTile] = {}
         self._context_menu: QMenu | None = None
         self._snapshots: list[ProviderSnapshot] = []
+        self.renewal_priority = False
         self._mode = "full"  # full | mini
+        self._vps_due = False
         self._mini_threshold = 70.0
         self._horizontal = False  # колонка; ряд — у верхнего и нижнего края
         # (timestamp, {provider: summed window percents}) for the last 15 min
@@ -119,19 +109,33 @@ class DesktopWidget(QWidget):
 
     # ---- data -----------------------------------------------------------
     def update_snapshots(self, snapshots: list[ProviderSnapshot]) -> None:
-        for snap in snapshots:
+        if self.renewal_priority:
+            snapshots = ordered_by_renewal(snapshots)
+        layout = self._tiles_layout()
+        for index, snap in enumerate(snapshots):
             tile = self._tiles.get(snap.provider)
             if tile is None:
                 tile = GaugeTile(snap.provider)
                 self._tiles[snap.provider] = tile
-                self._tiles_layout().addWidget(tile, stretch=1)
-            tile.update_snapshot(snap)
+                layout.addWidget(tile, stretch=1)
+            if layout.indexOf(tile) != index:
+                layout.removeWidget(tile)
+                layout.insertWidget(index, tile, stretch=1)
+            tile.update_snapshot(snap, renewal_priority=self.renewal_priority)
+        order = {snap.provider: index for index, snap in enumerate(snapshots)}
+        self._tiles = dict(sorted(self._tiles.items(), key=lambda item: order.get(item[0], len(order))))
         self._snapshots = snapshots
         self.vpn_badge.setVisible(any(s.paused for s in snapshots))
         self._record_activity(snapshots)
         self._apply_visibility()
         # the hover panel always shows every provider, regardless of mode
+        self.panel.renewal_priority = self.renewal_priority
         self.panel.update_snapshots(snapshots)
+
+    def update_vps(self, items: list[VpsStatus]) -> None:
+        self.panel.update_vps(items)
+        self._vps_due = any(item.due for item in items)
+        self._apply_visibility()
 
     def clear_tiles(self) -> None:
         for tile in self._tiles.values():
@@ -299,8 +303,10 @@ class DesktopWidget(QWidget):
         if not self._tiles:
             return
         visible = self._visible_providers()
+        first = next((name for name in self._tiles if name in visible), None)
         for name, tile in self._tiles.items():
             tile.setVisible(name in visible)
+            tile.payment_dot.setVisible(self._mode == "mini" and self._vps_due and name == first)
 
     # ---- painting -------------------------------------------------------
     def paintEvent(self, event) -> None:
@@ -471,7 +477,7 @@ class DesktopWidget(QWidget):
             self._hide_timer.start()
 
     def _reposition_panel(self) -> None:
-        self.panel.adjustSize()
+        self.panel.fit_to_screen()
         screen = self.screen().availableGeometry()
         geo = self.frameGeometry()
         x = geo.left() - self.panel.width() - 8
